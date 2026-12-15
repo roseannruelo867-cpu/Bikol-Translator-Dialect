@@ -1,1 +1,16 @@
+errors = test_df[["source_variant", "source_text", "target_text"]].copy()
+errors["reference"] = references
+errors["system_output"] = finetuned_preds
+errors = errors[
+    errors["reference"].str.strip().str.lower()
+    != errors["system_output"].str.strip().str.lower()
+].copy()
+errors["error_category"] = ""  # OOV / Morphological-Prefix / Word-Order-Syntax / Other
+errors["reviewer_notes"] = ""
+error_review = errors.head(50).copy()
 
+display(error_review)
+error_review.to_csv("/content/data/error_analysis_template.csv", index=False)
+print("Total mismatches:", len(errors))
+print("Exported for human review:", len(error_review))
+print("Complete 30–50 error categories manually where at least 30 mismatches are available.")

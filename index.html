@@ -1,1 +1,115 @@
+train_script = r"""
+import os, random
+import numpy as np
+import pandas as pd
+import torch
+from datasets import Dataset
+from transformers import AutoTokenizer, AutoModelForSeq2SeqLM, DataCollatorForSeq2Seq, Seq2SeqTrainingArguments, Seq2SeqTrainer
+from peft import LoraConfig, TaskType, get_peft_model
 
+SEED = 42
+MODEL_NAME = "google/mt5-small"
+MAX_SOURCE_LENGTH = 128
+MAX_TARGET_LENGTH = 128
+DATA_DIR = "data"
+OUTPUT_DIR = "results/mt5-bikol-lora"
+ADAPTER_DIR = "results/adapter"
+
+random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
+train_df = pd.read_csv(os.path.join(DATA_DIR, "train.csv"))
+val_df = pd.read_csv(os.path.join(DATA_DIR, "validation.csv"))
+
+def make_prompt(row):
+    return f"translate from {row['source_variant']} to English: {row['source_text']}"
+
+def convert(frame):
+    frame = frame.copy()
+    frame["input_text"] = frame.apply(make_prompt, axis=1)
+    return Dataset.from_pandas(frame[["input_text", "target_text"]].astype(str), preserve_index=False)
+
+tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME, use_fast=False)
+base_model = AutoModelForSeq2SeqLM.from_pretrained(MODEL_NAME)
+def preprocess(batch):
+    x = tokenizer(batch["input_text"], max_length=MAX_SOURCE_LENGTH, truncation=True)
+    y = tokenizer(text_target=batch["target_text"], max_length=MAX_TARGET_LENGTH, truncation=True)
+    x["labels"] = y["input_ids"]
+    return x
+
+train_ds, val_ds = convert(train_df), convert(val_df)
+train_tok = train_ds.map(preprocess, batched=True, remove_columns=train_ds.column_names)
+val_tok = val_ds.map(preprocess, batched=True, remove_columns=val_ds.column_names)
+
+config = LoraConfig(task_type=TaskType.SEQ_2_SEQ_LM, r=8, lora_alpha=16, lora_dropout=0.05, target_modules=["q","v"], bias="none")
+model = get_peft_model(base_model, config)
+args = Seq2SeqTrainingArguments(
+    output_dir=OUTPUT_DIR, evaluation_strategy="epoch", save_strategy="epoch",
+    learning_rate=3e-4, per_device_train_batch_size=4, per_device_eval_batch_size=4,
+    gradient_accumulation_steps=4, weight_decay=0.01, num_train_epochs=15,
+    warmup_steps=100, lr_scheduler_type="linear", fp16=torch.cuda.is_available(),
+    logging_steps=25, load_best_model_at_end=True, metric_for_best_model="eval_loss",
+    greater_is_better=False, save_total_limit=2, report_to="none", seed=SEED
+)
+trainer = Seq2SeqTrainer(
+    model=model, args=args, train_dataset=train_tok, eval_dataset=val_tok,
+    tokenizer=tokenizer, data_collator=DataCollatorForSeq2Seq(tokenizer=tokenizer, model=model)
+)
+trainer.train()
+os.makedirs(ADAPTER_DIR, exist_ok=True)
+trainer.model.save_pretrained(ADAPTER_DIR)
+tokenizer.save_pretrained(ADAPTER_DIR)
+print("Adapter saved to", ADAPTER_DIR)
+"""
+with open(os.path.join(PROJECT_DIR, "train.py"), "w", encoding="utf-8") as f:
+    f.write(train_script.strip() + "\n")
+
+readme = """# Viracnon–Caramoranon Low-Resource NMT
+
+## Project scope
+A research prototype that translates **Viracnon → English** and **Caramoranon → English** using `google/mt5-small` fine-tuned with LoRA/PEFT.
+
+## Repository structure
+- `train.py` — reproducible LoRA fine-tuning script
+- `main.py` — FastAPI inference API and SQLite feedback endpoint
+- `index.html` — translation web interface
+- `requirements.txt` — Python dependencies
+- `data/` — cleaned corpus and train/validation/test CSV files
+- `results/adapter/` — trained LoRA adapter files (include only if you have permission to share them)
+
+## Run training
+1. Install dependencies: `pip install -r requirements.txt`
+2. Place `train.csv` and `validation.csv` inside `data/`.
+3. Run: `python train.py`
+4. The adapter is saved in `results/adapter/`.
+
+## Run the web application
+1. Copy the trained adapter files into `adapter/` beside `main.py`.
+2. Install dependencies: `pip install -r requirements.txt`
+3. Run: `uvicorn main:app --host 0.0.0.0 --port 8000`
+4. Open `http://127.0.0.1:8000`.
+5. API documentation is available at `http://127.0.0.1:8000/docs`.
+
+## API
+`POST /api/v1/translate`
+```json
+{
+  "source_text": "A sample dialect sentence",
+  "source_lang": "Viracnon",
+  "target_lang": "English"
+}
+```
+
+`POST /api/v1/feedback` stores the source text, language pair, translation, comment, and timestamp in SQLite.
+
+## Evaluation
+The notebook calculates BLEU, chrF++, TER, inference latency, and exports up to 50 mismatched test examples for manual categorization. Report measured results only.
+
+## Important limitations
+- This prototype currently supports dialect-to-English translation only, as implemented in the training data and project scope.
+- `confidence_score` is null because a calibrated confidence estimator is not implemented.
+- A Colab/Cloudflare quick-tunnel URL is temporary and works only while the Colab runtime and tunnel remain active.
+- Do not upload private or unlicensed data, model weights, API keys, or personal information.
+"""
+with open(os.path.join(PROJECT_DIR, "README.md"), "w", encoding="utf-8") as f:
+    f.write(readme)
+
+print("Created train.py, README.md, main.py, index.html, requirements.txt")

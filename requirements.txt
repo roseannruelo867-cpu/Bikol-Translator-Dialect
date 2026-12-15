@@ -1,1 +1,98 @@
+html_code = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Community Dialect Translation</title>
+<style>
+body{font-family:Arial,sans-serif;background:#f3f5f8;margin:0;padding:24px;color:#172033}
+main{max-width:900px;margin:auto;background:white;padding:26px;border-radius:14px;box-shadow:0 4px 18px #0001}
+h1{margin-top:0} .sub{color:#5c667a}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+label{display:block;font-weight:600;margin:12px 0 6px}
+textarea,select{width:100%;box-sizing:border-box;padding:12px;border:1px solid #cbd2df;border-radius:8px;font:inherit}
+textarea{min-height:130px;resize:vertical}
+button{padding:12px 18px;border:0;border-radius:8px;background:#174ea6;color:white;cursor:pointer;margin:8px 6px 8px 0}
+button.secondary{background:#536176}.result{background:#f4f6fa;border:1px solid #dce2eb;border-radius:8px;padding:12px;min-height:104px;white-space:pre-wrap}
+#status{color:#4b566b}.note{font-size:13px;color:#697386}
+@media(max-width:650px){.grid{grid-template-columns:1fr}}
+</style></head>
+<body><main>
+<h1>Community Dialect Translation</h1>
+<p class="sub">Viracnon or Caramoranon → English — Research Prototype</p>
+<div class="grid">
+<div>
+<label for="sourceLang">Source dialect</label>
+<select id="sourceLang"><option>Viracnon</option><option>Caramoranon</option></select>
+<label for="sourceText">Enter source text</label>
+<textarea id="sourceText" placeholder="Type a sentence in Viracnon or Caramoranon"></textarea>
+<button onclick="translateText()">Translate</button>
+</div>
+<div>
+<label>English translation</label>
+<div id="translation" class="result"></div>
+<button class="secondary" onclick="copyTranslation()">Copy translation</button>
+</div></div>
+<hr>
+<h3>Report Inaccurate Translation</h3>
+<label for="comment">Correction or feedback</label>
+<textarea id="comment" placeholder="Describe what is inaccurate or provide a correction"></textarea>
+<button onclick="submitFeedback()">Submit feedback</button>
+<p id="status"></p>
+<p class="note">Prototype note: translation quality depends on the training corpus. Feedback is stored in a local SQLite database on the server.</p>
+</main>
+<script>
+let lastTranslation = null;
+async function translateText(){
+ lastTranslation=null;
+ const source_text=document.getElementById('sourceText').value.trim();
+ const source_lang=document.getElementById('sourceLang').value;
+ const output=document.getElementById('translation');
+ if(!source_text){output.textContent='Please enter text first.';return;}
+ output.textContent='Translating...';
+ try{
+  const response=await fetch('/api/v1/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source_text,source_lang,target_lang:'English'})});
+  const data=await response.json();
+  if(!response.ok) throw new Error(data.detail||'Translation request failed');
+  output.textContent=data.translated_text||'No translation was returned. Please check the trained model.';
+  lastTranslation={source_text,source_lang,target_lang:'English',translated_text:data.translated_text};
+  const confidence = data.confidence_score===null ? 'not available' : data.confidence_score;
+  document.getElementById('status').textContent='Confidence proxy: '+confidence+' | Latency: '+data.inference_latency_ms+' ms. '+(data.confidence_note||'');
+ }catch(error){output.textContent='Error: '+error.message;}
+}
+async function copyTranslation(){
+ const text=document.getElementById('translation').textContent;
+ if(text) await navigator.clipboard.writeText(text);
+ document.getElementById('status').textContent='Translation copied.';
+}
+async function submitFeedback(){
+ if(!lastTranslation){document.getElementById('status').textContent='Translate a sentence before submitting feedback.';return;}
+ const user_comment=document.getElementById('comment').value.trim();
+ try{
+  const response=await fetch('/api/v1/feedback',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...lastTranslation,user_comment})});
+  const data=await response.json();
+  document.getElementById('status').textContent=data.message||'Feedback submitted.';
+ }catch(error){document.getElementById('status').textContent='Feedback error: '+error.message;}
+}
+</script></body></html>"""
 
+with open(os.path.join(PROJECT_DIR, "index.html"), "w", encoding="utf-8") as f:
+    f.write(html_code)
+
+requirements = """torch
+transformers==4.48.3
+datasets==3.2.0
+peft==0.14.0
+accelerate==1.2.1
+sentencepiece
+fastapi
+uvicorn[standard]
+sacrebleu
+pandas
+openpyxl
+scikit-learn
+matplotlib
+"""
+with open(os.path.join(PROJECT_DIR, "requirements.txt"), "w", encoding="utf-8") as f:
+    f.write(requirements)
+
+print("Created FastAPI web interface and requirements.txt")

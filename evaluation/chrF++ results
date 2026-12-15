@@ -1,1 +1,18 @@
+baseline_tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME, use_fast=False)
+baseline_model = AutoModelForSeq2SeqLM.from_pretrained(MODEL_NAME).to(device).eval()
+baseline_preds = generate_predictions(test_df, baseline_model, baseline_tokenizer)
 
+def metric_row(model_name, predictions, refs):
+    return {
+        "Model": model_name,
+        "BLEU": round(sacrebleu.corpus_bleu(predictions, [refs]).score, 2),
+        "chrF++": round(sacrebleu.corpus_chrf(predictions, [refs], word_order=2).score, 2),
+        "TER": round(sacrebleu.corpus_ter(predictions, [refs]).score, 2)
+    }
+
+evaluation = pd.DataFrame([
+    metric_row("Zero-shot base model", baseline_preds, references),
+    metric_row("Fine-tuned LoRA model", finetuned_preds, references)
+])
+display(evaluation)
+evaluation.to_csv("/content/data/evaluation_metrics.csv", index=False)

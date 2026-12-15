@@ -1,1 +1,23 @@
+import sacrebleu
+from tqdm.auto import tqdm
 
+def generate_predictions(frame, model_obj, tokenizer_obj, batch_size=8):
+    model_obj.eval()
+    predictions = []
+    for start_idx in tqdm(range(0, len(frame), batch_size)):
+        batch = frame.iloc[start_idx:start_idx + batch_size]
+        prompts = [make_prompt(row) for _, row in batch.iterrows()]
+        inputs = tokenizer_obj(
+            prompts, return_tensors="pt", padding=True,
+            truncation=True, max_length=MAX_SOURCE_LENGTH
+        ).to(device)
+        with torch.inference_mode():
+            output_ids = model_obj.generate(
+                **inputs, max_new_tokens=MAX_TARGET_LENGTH, num_beams=4
+            )
+        predictions.extend([x.strip() for x in tokenizer_obj.batch_decode(output_ids, skip_special_tokens=True)])
+    return [p.strip() for p in predictions]
+
+references = test_df["target_text"].astype(str).tolist()
+finetuned_preds = generate_predictions(test_df, inference_model, inference_tokenizer)
+print("Test predictions:", len(finetuned_preds))
